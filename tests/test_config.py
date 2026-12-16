@@ -10,6 +10,9 @@ from src.config import (
     CLASSIC_LEVELS,
     FLIP_SOUND_PATH,
     FPS,
+    HUD_HEIGHT,
+    MIN_WINDOW_HEIGHT,
+    MIN_WINDOW_WIDTH,
     ROOT_DIR,
     WINDOW_HEIGHT,
     WINDOW_WIDTH,
@@ -21,8 +24,11 @@ class TestConfig(unittest.TestCase):
 
     def test_window_and_fps(self) -> None:
         self.assertEqual(APP_TITLE, "Memory Match Pro")
-        self.assertEqual(WINDOW_WIDTH, 1400)
+        self.assertEqual(WINDOW_WIDTH, 1280)
         self.assertEqual(WINDOW_HEIGHT, 800)
+        self.assertEqual(MIN_WINDOW_WIDTH, 800)
+        self.assertEqual(MIN_WINDOW_HEIGHT, 600)
+        self.assertGreater(HUD_HEIGHT, 0)
         self.assertEqual(FPS, 60)
 
     def test_card_defaults(self) -> None:

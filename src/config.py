@@ -15,8 +15,11 @@ FLIP_SOUND_PATH: Path = SOUND_DIR / "flip.mp3"
 
 # Display settings
 APP_TITLE: str = "Memory Match Pro"
-WINDOW_WIDTH: int = 1400
+WINDOW_WIDTH: int = 1280
 WINDOW_HEIGHT: int = 800
+MIN_WINDOW_WIDTH: int = 800
+MIN_WINDOW_HEIGHT: int = 600
+HUD_HEIGHT: int = 88
 FPS: int = 60
 
 # Card layout defaults (matching original game baseline)

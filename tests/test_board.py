@@ -157,6 +157,35 @@ class TestBoard(unittest.TestCase):
         surface = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
         board.draw(surface, self.rm)
 
+    def test_responsive_layout_with_hud_margin_and_resize(self) -> None:
+        for width, height in ((1280, 800), (800, 600)):
+            for level in CLASSIC_LEVELS:
+                with self.subTest(size=(width, height), pairs=level.pairs):
+                    board = Board(
+                        num_pairs=level.pairs,
+                        board_width=width,
+                        board_height=height,
+                        top_margin=104,
+                        bottom_margin=28,
+                        side_margin=36,
+                        rng=random.Random(42),
+                    )
+                    rects = [pygame.Rect(c.x, c.y, c.width, c.height) for c in board.cards]
+                    for i, rect in enumerate(rects):
+                        self.assertGreaterEqual(rect.top, 104)
+                        self.assertLessEqual(rect.bottom, height - 28)
+                        self.assertGreaterEqual(rect.left, 36)
+                        self.assertLessEqual(rect.right, width - 36)
+                        for j, other in enumerate(rects):
+                            if i != j:
+                                self.assertFalse(rect.colliderect(other))
+
+                    # Verify dynamic resize updates existing cards cleanly
+                    board.update_layout(960, 640)
+                    for card in board.cards:
+                        self.assertGreaterEqual(card.y, 104)
+                        self.assertLessEqual(card.y + card.height, 640 - 28)
+
 
 if __name__ == "__main__":
     unittest.main()

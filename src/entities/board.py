@@ -30,6 +30,9 @@ class Board:
         gap: int = CARD_GAP,
         mismatch_delay_ms: int = MISMATCH_DELAY_MS,
         rng: Optional[random.Random] = None,
+        top_margin: int = 0,
+        bottom_margin: int = 0,
+        side_margin: int = 0,
     ) -> None:
         if num_pairs < 1:
             raise ValueError("num_pairs must be at least 1.")
@@ -37,9 +40,15 @@ class Board:
         self.num_pairs = num_pairs
         self.board_width = board_width
         self.board_height = board_height
+        self.base_card_width = card_width
+        self.base_card_height = card_height
+        self.base_gap = gap
         self.card_width = card_width
         self.card_height = card_height
         self.gap = gap
+        self.top_margin = top_margin
+        self.bottom_margin = bottom_margin
+        self.side_margin = side_margin
         self.mismatch_delay_ms = mismatch_delay_ms
         self._rng = rng or random.Random()
 
@@ -72,34 +81,94 @@ class Board:
         self._delay_until_ms = None
         self.cards = self._generate_cards(self.num_pairs)
 
-    def _generate_cards(self, num_pairs: int) -> List[Card]:
-        card_values = list(range(1, num_pairs + 1)) * 2
-        self._rng.shuffle(card_values)
-
+    def _compute_grid_geometry(
+        self, num_pairs: int
+    ) -> Tuple[int, int, int, int, int, int, int]:
         total_cards = num_pairs * 2
         cols = int(total_cards ** 0.5)
         rows = (total_cards + cols - 1) // cols
 
-        grid_width = cols * self.card_width + (cols - 1) * self.gap
-        grid_height = rows * self.card_height + (rows - 1) * self.gap
-        offset_x = (self.board_width - grid_width) // 2
-        offset_y = (self.board_height - grid_height) // 2
+        avail_w = max(120, self.board_width - 2 * self.side_margin)
+        avail_h = max(120, self.board_height - self.top_margin - self.bottom_margin)
+
+        base_w = self.base_card_width
+        base_h = self.base_card_height
+        base_g = self.base_gap
+
+        needed_w = cols * base_w + (cols - 1) * base_g
+        needed_h = rows * base_h + (rows - 1) * base_g
+        scale = min(1.0, avail_w / needed_w, avail_h / needed_h)
+
+        card_w = max(28, int(base_w * scale))
+        card_h = max(39, int(base_h * scale))
+        gap = max(6, int(base_g * scale))
+
+        grid_width = cols * card_w + (cols - 1) * gap
+        grid_height = rows * card_h + (rows - 1) * gap
+        offset_x = self.side_margin + (avail_w - grid_width) // 2
+        offset_y = self.top_margin + (avail_h - grid_height) // 2
+        return cols, rows, card_w, card_h, gap, offset_x, offset_y
+
+    def update_layout(
+        self,
+        board_width: int,
+        board_height: int,
+        top_margin: Optional[int] = None,
+        bottom_margin: Optional[int] = None,
+        side_margin: Optional[int] = None,
+    ) -> None:
+        """Recalculate card sizes and positions for updated window dimensions."""
+        self.board_width = board_width
+        self.board_height = board_height
+        if top_margin is not None:
+            self.top_margin = top_margin
+        if bottom_margin is not None:
+            self.bottom_margin = bottom_margin
+        if side_margin is not None:
+            self.side_margin = side_margin
+
+        cols, rows, card_w, card_h, gap, offset_x, offset_y = self._compute_grid_geometry(
+            self.num_pairs
+        )
+        self.card_width = card_w
+        self.card_height = card_h
+        self.gap = gap
+
+        for idx, card in enumerate(self.cards):
+            row = idx // cols
+            col = idx % cols
+            if row < rows:
+                card.x = offset_x + col * (card_w + gap)
+                card.y = offset_y + row * (card_h + gap)
+                card.width = card_w
+                card.height = card_h
+
+    def _generate_cards(self, num_pairs: int) -> List[Card]:
+        card_values = list(range(1, num_pairs + 1)) * 2
+        self._rng.shuffle(card_values)
+
+        cols, rows, card_w, card_h, gap, offset_x, offset_y = self._compute_grid_geometry(
+            num_pairs
+        )
+        self.card_width = card_w
+        self.card_height = card_h
+        self.gap = gap
 
         cards: List[Card] = []
         for row in range(rows):
             for col in range(cols):
                 if not card_values:
                     break
-                x = offset_x + col * (self.card_width + self.gap)
-                y = offset_y + row * (self.card_height + self.gap)
+                x = offset_x + col * (card_w + gap)
+                y = offset_y + row * (card_h + gap)
                 value = card_values.pop()
                 cards.append(
                     Card(
                         x=x,
                         y=y,
                         value=value,
-                        width=self.card_width,
-                        height=self.card_height,
+                        width=card_w,
+                        height=card_h,
                     )
                 )
         return cards
@@ -151,7 +220,7 @@ class Board:
 
     def draw(self, surface: pygame.Surface, resource_manager: ResourceManager) -> None:
         """Draw all visible cards onto surface using cached fonts."""
-        front_font = resource_manager.get_font(44)
-        back_font = resource_manager.get_font(60)
+        front_font = resource_manager.get_font(max(20, int(self.card_height * 0.32)))
+        back_font = resource_manager.get_font(max(24, int(self.card_height * 0.42)))
         for card in self.cards:
             card.draw(surface, front_font, back_font)
