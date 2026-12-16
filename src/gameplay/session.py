@@ -14,6 +14,7 @@ class GameState(Enum):
     """High-level states for an active gameplay session."""
 
     PLAYING = auto()
+    PAUSED = auto()
     LEVEL_WON = auto()
     GAME_OVER = auto()
     GAME_COMPLETED = auto()
@@ -37,6 +38,7 @@ class GameSession:
         self.level_index: int = 0
         self.state: GameState = GameState.PLAYING
         self.time_remaining: float = 0.0
+        self._paused_at_ms: Optional[int] = None
 
         # Per-level statistics
         self.total_pairs: int = 0
@@ -85,6 +87,7 @@ class GameSession:
         self.matched_pairs = 0
         self.attempts = 0
         self.time_remaining = float(level.time_limit) if self.mode.timed else 0.0
+        self._paused_at_ms = None
         self.state = GameState.PLAYING
         self.board = self._create_board(level.pairs)
 
@@ -108,6 +111,33 @@ class GameSession:
 
         self.start_level(self.level_index + 1)
         return True
+
+    def pause(self, current_time_ms: int = 0) -> bool:
+        """Pause active gameplay. Returns True if state transitioned to PAUSED."""
+        if self.state != GameState.PLAYING:
+            return False
+        self.state = GameState.PAUSED
+        self._paused_at_ms = current_time_ms
+        return True
+
+    def resume(self, current_time_ms: int = 0) -> bool:
+        """Resume paused gameplay and preserve any pending board resolution delay."""
+        if self.state != GameState.PAUSED:
+            return False
+        if self._paused_at_ms is not None:
+            paused_duration_ms = max(0, current_time_ms - self._paused_at_ms)
+            self.board.shift_delay(paused_duration_ms)
+            self._paused_at_ms = None
+        self.state = GameState.PLAYING
+        return True
+
+    def toggle_pause(self, current_time_ms: int = 0) -> bool:
+        """Toggle between PLAYING and PAUSED states."""
+        if self.state == GameState.PLAYING:
+            return self.pause(current_time_ms)
+        if self.state == GameState.PAUSED:
+            return self.resume(current_time_ms)
+        return False
 
     def handle_click(self, pos: Tuple[int, int], current_time_ms: int) -> bool:
         """Forward a click to the board while PLAYING and play flip audio if flipped."""

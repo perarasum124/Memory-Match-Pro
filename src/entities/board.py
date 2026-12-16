@@ -69,6 +69,11 @@ class Board:
         """Return True when all cards on the board have been matched and hidden."""
         return bool(self.cards) and all(not card.visible for card in self.cards)
 
+    def shift_delay(self, delta_ms: int) -> None:
+        """Shift any pending pair-resolution deadline forward by delta_ms."""
+        if self._delay_until_ms is not None and delta_ms > 0:
+            self._delay_until_ms += delta_ms
+
     def reset(self, num_pairs: Optional[int] = None) -> None:
         """Reset board state and generate a fresh shuffled grid of cards."""
         if num_pairs is not None:

@@ -186,6 +186,30 @@ class TestBoard(unittest.TestCase):
                         self.assertGreaterEqual(card.y, 104)
                         self.assertLessEqual(card.y + card.height, 640 - 28)
 
+    def test_shift_delay_when_locked_and_unlocked(self) -> None:
+        board = Board(num_pairs=3, rng=random.Random(10))
+
+        # No-op when no delay is pending
+        board.shift_delay(500)
+        self.assertIsNone(board._delay_until_ms)
+
+        c1, c2 = [c for c in board.cards if c.value == 1]
+        board.handle_click(self._card_center(c1), 100)
+        board.handle_click(self._card_center(c2), 200)
+        original_deadline = 200 + MISMATCH_DELAY_MS
+        self.assertEqual(board._delay_until_ms, original_deadline)
+
+        # Negative and zero deltas are ignored
+        board.shift_delay(-300)
+        board.shift_delay(0)
+        self.assertEqual(board._delay_until_ms, original_deadline)
+
+        # Positive delta shifts deadline forward
+        board.shift_delay(1500)
+        self.assertEqual(board._delay_until_ms, original_deadline + 1500)
+        self.assertIsNone(board.update(0.2, original_deadline + 1499))
+        self.assertTrue(board.update(0.05, original_deadline + 1500))
+
 
 if __name__ == "__main__":
     unittest.main()

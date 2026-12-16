@@ -264,6 +264,105 @@ class TestGameplay(unittest.TestCase):
         self.assertEqual(card.flip_progress, progress_before)
         self.assertGreaterEqual(card.flip_progress, 0.0)
 
+    def test_pause_resume_freezes_timer_elapsed_clicks_and_animations(self) -> None:
+        session = GameSession(mode=CLASSIC_MODE, rng=random.Random(12))
+        card = session.board.cards[0]
+
+        self.assertTrue(session.handle_click(self._center(card), 0))
+        session.update(0.05, 50)
+        time_at_pause = session.time_remaining
+        elapsed_at_pause = session.total_elapsed_time
+        progress_at_pause = card.flip_progress
+
+        # Pause succeeds from PLAYING; repeated pause returns False
+        self.assertTrue(session.pause(100))
+        self.assertEqual(session.state, GameState.PAUSED)
+        self.assertFalse(session.pause(200))
+
+        # Updates and card clicks are blocked while PAUSED
+        other_card = session.board.cards[1]
+        self.assertFalse(session.handle_click(self._center(other_card), 500))
+        session.update(10.0, 10100)
+        self.assertEqual(session.time_remaining, time_at_pause)
+        self.assertEqual(session.total_elapsed_time, elapsed_at_pause)
+        self.assertEqual(card.flip_progress, progress_at_pause)
+
+        # Resume succeeds from PAUSED; repeated resume returns False
+        self.assertTrue(session.resume(10100))
+        self.assertEqual(session.state, GameState.PLAYING)
+        self.assertFalse(session.resume(10200))
+
+        # Updates resume normally
+        session.update(0.1, 10200)
+        self.assertAlmostEqual(session.time_remaining, time_at_pause - 0.1)
+        self.assertAlmostEqual(session.total_elapsed_time, elapsed_at_pause + 0.1)
+        self.assertGreater(card.flip_progress, progress_at_pause)
+
+    def test_pause_preserves_pending_match_and_mismatch_delays(self) -> None:
+        # Mismatch delay preservation
+        session = GameSession(mode=CLASSIC_MODE, rng=random.Random(42))
+        c_val1_a, c_val1_b = [c for c in session.board.cards if c.value == 1]
+        c_val2 = next(c for c in session.board.cards if c.value == 2)
+
+        session.handle_click(self._center(c_val1_a), 0)
+        session.handle_click(self._center(c_val2), 100)
+        session.update(0.2, 300)
+
+        self.assertTrue(session.pause(400))
+        # Resume 3000ms later
+        self.assertTrue(session.resume(3400))
+        # Before shifted deadline (100 + 800 + 3000 = 3900): still locked
+        session.update(0.05, 3899)
+        self.assertTrue(session.board.is_locked)
+        self.assertEqual(session.attempts, 0)
+        # At shifted deadline: resolves mismatch
+        session.update(0.05, 3900)
+        self.assertFalse(session.board.is_locked)
+        self.assertEqual(session.attempts, 1)
+
+        # Finish reverse flip animations, then test match delay preservation
+        session.update(0.25, 4200)
+        session.handle_click(self._center(c_val1_a), 4300)
+        session.handle_click(self._center(c_val1_b), 4400)
+        self.assertTrue(session.pause(4500))
+        self.assertTrue(session.resume(6500))  # +2000ms paused
+        # Shifted deadline = 4400 + 800 + 2000 = 7200
+        session.update(0.05, 7199)
+        self.assertTrue(session.board.is_locked)
+        self.assertEqual(session.matched_pairs, 0)
+        session.update(0.05, 7200)
+        self.assertFalse(session.board.is_locked)
+        self.assertEqual(session.matched_pairs, 1)
+
+    def test_toggle_pause_invalid_states_and_restart_after_pause(self) -> None:
+        session = GameSession(mode=CLASSIC_MODE, rng=random.Random(5))
+        # Resume invalid while PLAYING
+        self.assertFalse(session.resume(100))
+
+        # toggle_pause switches PLAYING <-> PAUSED
+        self.assertTrue(session.toggle_pause(100))
+        self.assertEqual(session.state, GameState.PAUSED)
+        self.assertTrue(session.toggle_pause(500))
+        self.assertEqual(session.state, GameState.PLAYING)
+
+        # Restart after pausing clears pause state cleanly
+        self.assertTrue(session.pause(600))
+        session.restart_game()
+        self.assertEqual(session.state, GameState.PLAYING)
+        self.assertIsNone(session._paused_at_ms)
+
+        # Pause/resume/toggle_pause invalid in LEVEL_WON, GAME_OVER, GAME_COMPLETED
+        for non_playable in (
+            GameState.LEVEL_WON,
+            GameState.GAME_OVER,
+            GameState.GAME_COMPLETED,
+        ):
+            session.state = non_playable
+            self.assertFalse(session.pause(1000))
+            self.assertFalse(session.resume(1000))
+            self.assertFalse(session.toggle_pause(1000))
+            self.assertEqual(session.state, non_playable)
+
 
 if __name__ == "__main__":
     unittest.main()
