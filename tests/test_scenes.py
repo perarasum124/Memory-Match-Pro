@@ -24,6 +24,7 @@ from src.gameplay.session import GameSession, GameState
 from src.scenes.gameplay_scene import GameplayScene
 from src.scenes.main_menu_scene import MainMenuScene
 from src.ui.components.button import Button
+from src.ui.components.pause_overlay import PauseOverlay
 
 
 class TestButton(unittest.TestCase):
@@ -192,8 +193,19 @@ class TestGameplayScene(unittest.TestCase):
         self.assertEqual(self.session.level_index, 1)
         self.assertEqual(self.session.state, GameState.PLAYING)
 
-        # Escape returns to MainMenuScene
-        self.manager.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE))
+        # Escape during PLAYING opens PauseOverlay; Main Menu button returns to menu
+        with patch("pygame.time.get_ticks", return_value=t + 50):
+            self.manager.handle_event(
+                pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+            )
+        self.assertEqual(self.session.state, GameState.PAUSED)
+        self.manager.handle_event(
+            pygame.event.Event(
+                pygame.MOUSEBUTTONDOWN,
+                button=1,
+                pos=self.scene.pause_overlay.menu_button.rect.center,
+            )
+        )
         self.assertTrue(self.manager.has_pending_transition)
         self.manager.apply_pending_transition()
         self.assertIsInstance(self.manager.active_scene, MainMenuScene)
@@ -217,6 +229,7 @@ class TestGameplayScene(unittest.TestCase):
         surface = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
         for state in (
             GameState.PLAYING,
+            GameState.PAUSED,
             GameState.LEVEL_WON,
             GameState.GAME_OVER,
             GameState.GAME_COMPLETED,
@@ -224,6 +237,98 @@ class TestGameplayScene(unittest.TestCase):
             with self.subTest(state=state):
                 self.session.state = state
                 self.scene.draw(surface)
+
+    def test_pause_and_resume_with_escape_and_p_and_block_cards(self) -> None:
+        card = self.session.board.cards[0]
+
+        for key in (pygame.K_ESCAPE, pygame.K_p):
+            with self.subTest(key=key):
+                with patch("pygame.time.get_ticks", return_value=100):
+                    self.manager.handle_event(pygame.event.Event(pygame.KEYDOWN, key=key))
+                self.assertEqual(self.session.state, GameState.PAUSED)
+
+                # Clicking a card behind the pause overlay must be blocked
+                with patch("pygame.time.get_ticks", return_value=200):
+                    self.manager.handle_event(
+                        pygame.event.Event(
+                            pygame.MOUSEBUTTONDOWN, button=1, pos=self._center(card)
+                        )
+                    )
+                self.assertFalse(card.animating)
+                self.sound.play_flip.assert_not_called()
+
+                with patch("pygame.time.get_ticks", return_value=500):
+                    self.manager.handle_event(pygame.event.Event(pygame.KEYDOWN, key=key))
+                self.assertEqual(self.session.state, GameState.PLAYING)
+
+    def test_pause_overlay_buttons_resume_restart_and_main_menu(self) -> None:
+        # Pause via Esc
+        with patch("pygame.time.get_ticks", return_value=100):
+            self.manager.handle_event(
+                pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE)
+            )
+        self.assertEqual(self.session.state, GameState.PAUSED)
+
+        # Resume button
+        with patch("pygame.time.get_ticks", return_value=400):
+            self.manager.handle_event(
+                pygame.event.Event(
+                    pygame.MOUSEBUTTONDOWN,
+                    button=1,
+                    pos=self.scene.pause_overlay.resume_button.rect.center,
+                )
+            )
+        self.assertEqual(self.session.state, GameState.PLAYING)
+
+        # Advance to level 1, pause, then click Restart button
+        self.session.start_level(1)
+        self.scene._sync_board_layout()
+        with patch("pygame.time.get_ticks", return_value=600):
+            self.manager.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p))
+        self.assertEqual(self.session.state, GameState.PAUSED)
+
+        self.manager.handle_event(
+            pygame.event.Event(
+                pygame.MOUSEBUTTONDOWN,
+                button=1,
+                pos=self.scene.pause_overlay.restart_button.rect.center,
+            )
+        )
+        self.assertEqual(self.session.state, GameState.PLAYING)
+        self.assertEqual(self.session.level_index, 0)
+        for c in self.session.board.cards:
+            self.assertGreaterEqual(c.y, HUD_HEIGHT)
+
+        # Pause again and click Main Menu button
+        with patch("pygame.time.get_ticks", return_value=800):
+            self.manager.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p))
+        self.manager.handle_event(
+            pygame.event.Event(
+                pygame.MOUSEBUTTONDOWN,
+                button=1,
+                pos=self.scene.pause_overlay.menu_button.rect.center,
+            )
+        )
+        self.assertTrue(self.manager.has_pending_transition)
+        self.manager.apply_pending_transition()
+        self.assertIsInstance(self.manager.active_scene, MainMenuScene)
+
+    def test_terminal_states_do_not_pause_and_resize_centers_overlay(self) -> None:
+        self.scene.on_resize(900, 650)
+        self.assertEqual(self.scene.pause_overlay.panel_rect.center, (450, 325))
+
+        for terminal in (
+            GameState.LEVEL_WON,
+            GameState.GAME_OVER,
+            GameState.GAME_COMPLETED,
+        ):
+            with self.subTest(state=terminal):
+                self.session.state = terminal
+                # Pressing P in a terminal state must not enter PAUSED
+                self.manager.handle_event(
+                    pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p)
+                )
+                self.assertNotEqual(self.session.state, GameState.PAUSED)
 
     def test_hud_and_cards_never_overlap_across_classic_levels_and_resize(self) -> None:
         hud_rect = pygame.Rect(0, 0, WINDOW_WIDTH, HUD_HEIGHT)
@@ -245,6 +350,64 @@ class TestGameplayScene(unittest.TestCase):
                     self.assertFalse(card_rect.colliderect(small_hud))
                     self.assertLessEqual(card_rect.right, 800)
                     self.assertLessEqual(card_rect.bottom, 600)
+
+
+class TestPauseOverlay(unittest.TestCase):
+    """Verify PauseOverlay button actions, resize centering, and rendering."""
+
+    def setUp(self) -> None:
+        self.rm = ResourceManager()
+        self.overlay = PauseOverlay(WINDOW_WIDTH, WINDOW_HEIGHT)
+
+    def tearDown(self) -> None:
+        self.rm.clear_cache()
+
+    def test_button_actions_and_resize_centering(self) -> None:
+        self.assertEqual(
+            self.overlay.panel_rect.center, (WINDOW_WIDTH // 2, WINDOW_HEIGHT // 2)
+        )
+        self.overlay.on_resize(800, 600)
+        self.assertEqual(self.overlay.panel_rect.center, (400, 300))
+
+        self.assertEqual(
+            self.overlay.handle_event(
+                pygame.event.Event(
+                    pygame.MOUSEBUTTONDOWN,
+                    button=1,
+                    pos=self.overlay.resume_button.rect.center,
+                )
+            ),
+            "resume",
+        )
+        self.assertEqual(
+            self.overlay.handle_event(
+                pygame.event.Event(
+                    pygame.MOUSEBUTTONDOWN,
+                    button=1,
+                    pos=self.overlay.restart_button.rect.center,
+                )
+            ),
+            "restart",
+        )
+        self.assertEqual(
+            self.overlay.handle_event(
+                pygame.event.Event(
+                    pygame.MOUSEBUTTONDOWN,
+                    button=1,
+                    pos=self.overlay.menu_button.rect.center,
+                )
+            ),
+            "menu",
+        )
+        self.assertIsNone(
+            self.overlay.handle_event(
+                pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, 5))
+            )
+        )
+
+    def test_draw_pause_overlay(self) -> None:
+        surface = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
+        self.overlay.draw(surface, self.rm)
 
 
 if __name__ == "__main__":

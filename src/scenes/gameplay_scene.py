@@ -10,6 +10,7 @@ from src.core.resource_manager import ResourceManager
 from src.gameplay.modes import CLASSIC_MODE
 from src.gameplay.session import GameSession, GameState
 from src.scenes.base_scene import BaseScene
+from src.ui.components.pause_overlay import PauseOverlay
 
 if TYPE_CHECKING:
     from src.core.scene_manager import SceneManager
@@ -46,6 +47,7 @@ class GameplayScene(BaseScene):
         )
         self._viewport_width = WINDOW_WIDTH
         self._viewport_height = WINDOW_HEIGHT
+        self.pause_overlay = PauseOverlay(self._viewport_width, self._viewport_height)
         self._sync_board_layout()
 
     def _sync_board_layout(self) -> None:
@@ -64,9 +66,10 @@ class GameplayScene(BaseScene):
             self.on_resize(*surface.get_size())
 
     def on_resize(self, width: int, height: int) -> None:
-        """Reflow the board cleanly when the window is resized."""
+        """Reflow the board and pause overlay cleanly when the window is resized."""
         self._viewport_width = width
         self._viewport_height = height
+        self.pause_overlay.on_resize(width, height)
         self._sync_board_layout()
 
     def _return_to_menu(self) -> None:
@@ -82,8 +85,31 @@ class GameplayScene(BaseScene):
         self.scene_manager.change_scene(menu_scene)
 
     def handle_event(self, event: pygame.event.Event) -> None:
-        """Forward clicks to GameSession and handle level/menu keyboard actions."""
+        """Forward clicks to GameSession and handle pause, level, and menu actions."""
+        if self.session.state == GameState.PAUSED:
+            if event.type == pygame.KEYDOWN and event.key in (
+                pygame.K_ESCAPE,
+                pygame.K_p,
+            ):
+                self.session.resume(pygame.time.get_ticks())
+                return
+
+            action = self.pause_overlay.handle_event(event)
+            if action == "resume":
+                self.session.resume(pygame.time.get_ticks())
+            elif action == "restart":
+                self.session.restart_game()
+                self._sync_board_layout()
+            elif action == "menu":
+                self._return_to_menu()
+            return
+
         if event.type == pygame.KEYDOWN:
+            if self.session.state == GameState.PLAYING:
+                if event.key in (pygame.K_ESCAPE, pygame.K_p):
+                    self.session.pause(pygame.time.get_ticks())
+                return
+
             if event.key == pygame.K_ESCAPE:
                 self._return_to_menu()
                 return
@@ -188,5 +214,7 @@ class GameplayScene(BaseScene):
             self.session.board.draw(surface, self.resource_manager)
             self._draw_hud(surface)
 
-        if self.session.state != GameState.PLAYING:
+        if self.session.state == GameState.PAUSED:
+            self.pause_overlay.draw(surface, self.resource_manager)
+        elif self.session.state != GameState.PLAYING:
             self._draw_overlay(surface)
